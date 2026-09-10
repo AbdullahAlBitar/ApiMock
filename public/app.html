@@ -32,6 +32,14 @@
       </div>
     </header>
     <main>
+      <div class="list-toolbar">
+        <label class="search-bar">
+          <span>Search</span>
+          <input id="searchInput" type="search" placeholder="Any word in method, path, headers, body, files..." autocomplete="off" spellcheck="false" />
+        </label>
+        <button type="button" id="collapseAllBtn">Collapse all</button>
+      </div>
+      <div id="comparePanel" class="compare-panel" hidden></div>
       <div id="list"></div>
     </main>
     <script>
@@ -41,7 +49,12 @@
       const showBody = document.getElementById("showBody");
       const showFiles = document.getElementById("showFiles");
       const overrides = new Map();
+      const expanded = new Set();
       let items = [];
+      let compareBaseId = null;
+      let compareOtherId = null;
+      let comparePickMode = false;
+      let compareShow = { query: true, headers: true, body: true, files: true };
 
       function isMultipartBody(body) {
         return body && typeof body === "object" && Array.isArray(body.files) && "fields" in body;
@@ -83,6 +96,16 @@
         overrides.set(id, chosen);
       }
 
+      function soloItemFilter(id, kind) {
+        overrides.set(id, {
+          query: kind === "query",
+          headers: kind === "headers",
+          body: kind === "body",
+          files: kind === "files",
+        });
+        render();
+      }
+
       function section(title, value) {
         const heading = document.createElement("h3");
         heading.textContent = title;
@@ -91,15 +114,239 @@
         return [heading, pre];
       }
 
+      function itemSearchText(item) {
+        return [
+          item.method,
+          item.path,
+          pretty(item.query),
+          pretty(item.headers),
+          pretty(item.body),
+          new Date(item.at).toLocaleString(),
+        ]
+          .join("\n")
+          .toLowerCase();
+      }
+
+      function matchesSearch(item, query) {
+        const trimmed = query.trim().toLowerCase();
+        if (!trimmed) return true;
+        const haystack = itemSearchText(item);
+        return trimmed.split(/\s+/).every((word) => haystack.includes(word));
+      }
+
+      function visibleItems() {
+        const query = document.getElementById("searchInput")?.value || "";
+        return items.filter((item) => matchesSearch(item, query));
+      }
+
+      function itemById(id) {
+        return items.find((item) => item.id === id);
+      }
+
+      function clearCompare() {
+        compareBaseId = null;
+        compareOtherId = null;
+        comparePickMode = false;
+        compareShow = { query: true, headers: true, body: true, files: true };
+        document.body.classList.remove("compare-open");
+      }
+
+      function compareWants(kind) {
+        return compareShow[kind] !== false;
+      }
+
+      function soloCompareFilter(kind) {
+        compareShow = {
+          query: kind === "query",
+          headers: kind === "headers",
+          body: kind === "body",
+          files: kind === "files",
+        };
+        render();
+      }
+
+      function requestLabel(item) {
+        return `${item.method} ${item.path} · ${new Date(item.at).toLocaleTimeString()}`;
+      }
+
+      const BLOCK_ORDER = ["query", "headers", "body", "files"];
+      const BLOCK_LABELS = { query: "Query", headers: "Headers", body: "Body", files: "Files" };
+
+      function rawCompareBlocks(item) {
+        const blocks = [
+          { key: "query", label: "Query", value: item.query },
+          { key: "headers", label: "Headers", value: item.headers },
+          { key: "body", label: "Body", value: bodyForDisplay(item.body) },
+        ];
+        const files = filesForDisplay(item.body);
+        if (files.length) blocks.push({ key: "files", label: "Files", value: files });
+        return blocks;
+      }
+
+      function compareBlocks(item) {
+        return rawCompareBlocks(item).filter((block) => compareWants(block.key));
+      }
+
+      function compareSectionKeys(left, right) {
+        return BLOCK_ORDER.filter((key) => {
+          if (!compareWants(key)) return false;
+          if (key === "files") {
+            return filesForDisplay(left.body).length || filesForDisplay(right.body).length;
+          }
+          return true;
+        });
+      }
+
+      function compareBlockFor(blocks, key) {
+        return blocks.find((b) => b.key === key) || null;
+      }
+
+      function compareCell(block, key) {
+        const cell = document.createElement("div");
+        cell.className = "compare-cell";
+        cell.append(...section(block?.label || BLOCK_LABELS[key], block?.value ?? null));
+        return cell;
+      }
+
+      function renderComparePanel() {
+        const panel = document.getElementById("comparePanel");
+        const left = compareBaseId ? itemById(compareBaseId) : null;
+        const right = compareOtherId ? itemById(compareOtherId) : null;
+
+        if (!left || !right) {
+          panel.hidden = true;
+          panel.replaceChildren();
+          if (!comparePickMode) document.body.classList.remove("compare-open");
+          return;
+        }
+
+        document.body.classList.add("compare-open");
+        panel.hidden = false;
+
+        const header = document.createElement("div");
+        header.className = "compare-panel-head";
+        header.innerHTML = `<strong>Compare</strong>`;
+        const closeBtn = document.createElement("button");
+        closeBtn.type = "button";
+        closeBtn.textContent = "Close";
+        closeBtn.addEventListener("click", () => {
+          clearCompare();
+          render();
+        });
+        header.appendChild(closeBtn);
+        panel.appendChild(header);
+
+        const filters = document.createElement("div");
+        filters.className = "compare-filters";
+        filters.appendChild(document.createTextNode("Show"));
+        [
+          ["query", "Query"],
+          ["headers", "Headers"],
+          ["body", "Body"],
+          ["files", "Files"],
+        ].forEach(([key, label]) => {
+          if (key === "files") {
+            const hasFiles =
+              filesForDisplay(left.body).length || filesForDisplay(right.body).length;
+            if (!hasFiles) return;
+          }
+          const labelEl = document.createElement("label");
+          const input = document.createElement("input");
+          input.type = "checkbox";
+          input.dataset.kind = key;
+          input.checked = compareWants(key);
+          input.addEventListener("change", () => {
+            compareShow[key] = input.checked;
+            render();
+          });
+          labelEl.addEventListener("dblclick", (e) => {
+            e.preventDefault();
+            soloCompareFilter(key);
+          });
+          labelEl.append(input, ` ${label}`);
+          filters.appendChild(labelEl);
+        });
+        panel.appendChild(filters);
+
+        const leftBlocks = rawCompareBlocks(left);
+        const rightBlocks = rawCompareBlocks(right);
+        const keys = compareSectionKeys(left, right);
+
+        const grid = document.createElement("div");
+        grid.className = "compare-grid";
+
+        const titleRow = document.createElement("div");
+        titleRow.className = "compare-row compare-titles";
+        [left, right].forEach((item) => {
+          const title = document.createElement("h4");
+          title.textContent = requestLabel(item);
+          titleRow.appendChild(title);
+        });
+        grid.appendChild(titleRow);
+
+        if (!keys.length) {
+          const empty = document.createElement("p");
+          empty.className = "compare-empty";
+          empty.textContent = "Enable at least one section above.";
+          grid.appendChild(empty);
+        }
+
+        keys.forEach((key) => {
+          const leftBlock = compareBlockFor(leftBlocks, key);
+          const rightBlock = compareBlockFor(rightBlocks, key);
+          const diff = pretty(leftBlock?.value) !== pretty(rightBlock?.value);
+
+          const row = document.createElement("div");
+          row.className = "compare-row compare-section";
+          if (diff) row.classList.add("compare-section-diff");
+
+          row.appendChild(compareCell(leftBlock, key));
+          row.appendChild(compareCell(rightBlock, key));
+          grid.appendChild(row);
+        });
+
+        panel.appendChild(grid);
+      }
+
       function render() {
         if (!items.length) {
+          clearCompare();
+          document.getElementById("comparePanel").hidden = true;
+          document.getElementById("comparePanel").replaceChildren();
           listEl.innerHTML =
             '<p class="empty">No requests yet. Send any HTTP call to your endpoint.</p>';
           return;
         }
 
-        listEl.replaceChildren(
-          ...items.map((item) => {
+        const shown = visibleItems();
+        const comparePanel = document.getElementById("comparePanel");
+        comparePanel.replaceChildren();
+        renderComparePanel();
+
+        if (!shown.length) {
+          listEl.innerHTML = '<p class="empty">No requests match your search.</p>';
+          return;
+        }
+
+        const fragments = [];
+
+        if (comparePickMode && compareBaseId) {
+          const base = itemById(compareBaseId);
+          const banner = document.createElement("div");
+          banner.className = "compare-pick-banner";
+          banner.innerHTML = `<span>Select a request to compare with <strong>${base ? requestLabel(base) : "this request"}</strong></span>`;
+          const cancelBtn = document.createElement("button");
+          cancelBtn.type = "button";
+          cancelBtn.textContent = "Cancel";
+          cancelBtn.addEventListener("click", () => {
+            clearCompare();
+            render();
+          });
+          banner.appendChild(cancelBtn);
+          fragments.push(banner);
+        }
+
+        shown.forEach((item) => {
             const article = document.createElement("article");
             const files = filesForDisplay(item.body);
             const parts = {
@@ -110,18 +357,25 @@
             };
 
             article.innerHTML = `
-              <div class="row">
+              <div class="row row-toggle" role="button" tabindex="0" aria-expanded="${expanded.has(item.id)}">
                 <span class="method"></span>
                 <span class="path"></span>
                 <time></time>
               </div>
-              <div class="parts">
-                <label><input type="checkbox" data-kind="query" ${parts.query ? "checked" : ""} /> Query</label>
-                <label><input type="checkbox" data-kind="headers" ${parts.headers ? "checked" : ""} /> Headers</label>
-                <label><input type="checkbox" data-kind="body" ${parts.body ? "checked" : ""} /> Body</label>
-                ${files.length ? `<label><input type="checkbox" data-kind="files" ${parts.files ? "checked" : ""} /> Files</label>` : ""}
+              <div class="details">
+                <div class="parts">
+                  <label><input type="checkbox" data-kind="query" ${parts.query ? "checked" : ""} /> Query</label>
+                  <label><input type="checkbox" data-kind="headers" ${parts.headers ? "checked" : ""} /> Headers</label>
+                  <label><input type="checkbox" data-kind="body" ${parts.body ? "checked" : ""} /> Body</label>
+                  ${files.length ? `<label><input type="checkbox" data-kind="files" ${parts.files ? "checked" : ""} /> Files</label>` : ""}
+                  <button type="button" class="compare-btn">Compare</button>
+                </div>
               </div>
             `;
+
+            article.classList.toggle("collapsed", !expanded.has(item.id));
+            article.classList.toggle("compare-base", item.id === compareBaseId && comparePickMode);
+            article.classList.toggle("compare-pickable", comparePickMode && item.id !== compareBaseId);
 
             const method = article.querySelector(".method");
             method.textContent = item.method;
@@ -129,36 +383,113 @@
             article.querySelector(".path").textContent = item.path;
             article.querySelector("time").textContent = new Date(item.at).toLocaleTimeString();
 
-            article.querySelectorAll("input").forEach((input) => {
-              input.addEventListener("change", () => {
+            const details = article.querySelector(".details");
+            const row = article.querySelector(".row");
+
+            function toggleCollapsed() {
+              if (expanded.has(item.id)) expanded.delete(item.id);
+              else expanded.add(item.id);
+              render();
+            }
+
+            function pickForCompare() {
+              compareOtherId = item.id;
+              comparePickMode = false;
+              render();
+              comparePanel.scrollIntoView({ behavior: "smooth", block: "start" });
+            }
+
+            row.addEventListener("click", () => {
+              if (comparePickMode && item.id !== compareBaseId) {
+                pickForCompare();
+                return;
+              }
+              toggleCollapsed();
+            });
+            row.addEventListener("keydown", (e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                if (comparePickMode && item.id !== compareBaseId) {
+                  pickForCompare();
+                  return;
+                }
+                toggleCollapsed();
+              }
+            });
+
+            article.querySelectorAll(".parts label").forEach((label) => {
+              const input = label.querySelector("input");
+              input.addEventListener("change", (e) => {
+                e.stopPropagation();
                 setWant(item.id, input.dataset.kind, input.checked);
                 render();
               });
+              label.addEventListener("dblclick", (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                soloItemFilter(item.id, input.dataset.kind);
+              });
             });
 
-            if (parts.query) article.append(...section("Query", item.query));
-            if (parts.headers) article.append(...section("Headers", item.headers));
-            if (parts.body) article.append(...section("Body", bodyForDisplay(item.body)));
-            if (parts.files && files.length) article.append(...section("Files", files));
+            const compareBtn = article.querySelector(".compare-btn");
+            compareBtn.addEventListener("click", (e) => {
+              e.stopPropagation();
+              compareBaseId = item.id;
+              compareOtherId = null;
+              comparePickMode = true;
+              render();
+            });
 
-            return article;
-          })
-        );
+            if (parts.query) details.append(...section("Query", item.query));
+            if (parts.headers) details.append(...section("Headers", item.headers));
+            if (parts.body) details.append(...section("Body", bodyForDisplay(item.body)));
+            if (parts.files && files.length) details.append(...section("Files", files));
+
+            fragments.push(article);
+        });
+
+        listEl.replaceChildren(...fragments);
       }
 
       function resetView() {
         overrides.clear();
+        expanded.clear();
+        clearCompare();
         render();
       }
 
-      showQuery.addEventListener("change", resetView);
-      showHeaders.addEventListener("change", resetView);
-      showBody.addEventListener("change", resetView);
-      showFiles.addEventListener("change", resetView);
+      document.getElementById("searchInput").addEventListener("input", render);
+
+      document.getElementById("collapseAllBtn").addEventListener("click", () => {
+        expanded.clear();
+        render();
+      });
+
+      function soloFilter(kind) {
+        showQuery.checked = kind === "query";
+        showHeaders.checked = kind === "headers";
+        showBody.checked = kind === "body";
+        showFiles.checked = kind === "files";
+        resetView();
+      }
+
+      [
+        ["query", showQuery],
+        ["headers", showHeaders],
+        ["body", showBody],
+        ["files", showFiles],
+      ].forEach(([kind, input]) => {
+        input.addEventListener("change", resetView);
+        input.closest("label").addEventListener("dblclick", (e) => {
+          e.preventDefault();
+          soloFilter(kind);
+        });
+      });
 
       document.getElementById("clearBtn").addEventListener("click", async () => {
         await fetch("/api/requests", { method: "DELETE", credentials: "include" });
         items = [];
+        document.getElementById("searchInput").value = "";
         resetView();
       });
 
