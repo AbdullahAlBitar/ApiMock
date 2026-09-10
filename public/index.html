@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>API Mock - Sign in</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <div class="auth">
+      <h1>API Mock</h1>
+      <p class="hint">Get your own mock endpoint and inspect incoming requests.</p>
+
+      <div class="auth-card">
+        <div class="auth-tabs" role="tablist">
+          <button type="button" class="auth-tab active" data-mode="login" role="tab" aria-selected="true">
+            Log in
+          </button>
+          <button type="button" class="auth-tab" data-mode="register" role="tab" aria-selected="false">
+            Create account
+          </button>
+        </div>
+
+        <form id="form">
+          <p class="auth-mode-hint" id="modeHint">Welcome back — enter your credentials.</p>
+
+          <label class="field">
+            <span>Username</span>
+            <input id="username" name="username" placeholder="your-username" autocomplete="username" autocapitalize="off" spellcheck="false" required />
+          </label>
+
+          <label class="field">
+            <span>Password</span>
+            <input id="password" name="password" type="password" placeholder="your password" autocomplete="current-password" required />
+          </label>
+
+          <button type="submit" class="auth-submit" id="submitBtn">Log in</button>
+        </form>
+
+        <p class="message" id="message"></p>
+      </div>
+    </div>
+    <script>
+      const form = document.getElementById("form");
+      const message = document.getElementById("message");
+      const modeHint = document.getElementById("modeHint");
+      const submitBtn = document.getElementById("submitBtn");
+      const passwordInput = document.getElementById("password");
+      const tabs = document.querySelectorAll(".auth-tab");
+      let mode = "login";
+
+      const copy = {
+        login: {
+          hint: "Welcome back — enter your credentials.",
+          submit: "Log in",
+          autocomplete: "current-password",
+        },
+        register: {
+          hint: "Pick a username and password to create your endpoint.",
+          submit: "Create account",
+          autocomplete: "new-password",
+        },
+      };
+
+      function setMode(next) {
+        mode = next;
+        tabs.forEach((tab) => {
+          const active = tab.dataset.mode === mode;
+          tab.classList.toggle("active", active);
+          tab.setAttribute("aria-selected", active ? "true" : "false");
+        });
+        modeHint.textContent = copy[mode].hint;
+        submitBtn.textContent = copy[mode].submit;
+        passwordInput.autocomplete = copy[mode].autocomplete;
+        message.textContent = "";
+      }
+
+      tabs.forEach((tab) => {
+        tab.addEventListener("click", () => setMode(tab.dataset.mode));
+      });
+
+      async function submit() {
+        message.textContent = "";
+        const res = await fetch(`/api/${mode}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "include",
+          body: JSON.stringify({
+            username: document.getElementById("username").value,
+            password: passwordInput.value,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.ok) {
+          window.location.href = "/app";
+          return;
+        }
+        message.textContent = data.error || "Something went wrong.";
+      }
+
+      form.addEventListener("submit", (e) => {
+        e.preventDefault();
+        submit();
+      });
+    </script>
+  </body>
+</html>

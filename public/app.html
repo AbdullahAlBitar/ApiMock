@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>API Mock</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <header>
+      <div>
+        <h1>API Mock</h1>
+        <p class="hint">
+          Your endpoint:
+          <span class="endpoint-wrap">
+            <code id="baseUrl">loading...</code>
+            <button type="button" id="copyBtn" class="copy-btn" title="Copy endpoint URL">Copy</button>
+          </span>
+          - calls return <code>{"ok": true}</code>
+        </p>
+      </div>
+      <div class="controls">
+        <span>Show</span>
+        <label><input id="showQuery" type="checkbox" checked /> Query</label>
+        <label><input id="showHeaders" type="checkbox" checked /> Headers</label>
+        <label><input id="showBody" type="checkbox" checked /> Body</label>
+        <label><input id="showFiles" type="checkbox" checked /> Files</label>
+        <button type="button" id="clearBtn">Clear</button>
+        <button type="button" id="rotateBtn" title="Invalidate the current secret and generate a new one">Rotate secret</button>
+        <span class="who" id="who"></span>
+        <button type="button" id="logoutBtn">Logout</button>
+      </div>
+    </header>
+    <main>
+      <div id="list"></div>
+    </main>
+    <script>
+      const listEl = document.getElementById("list");
+      const showQuery = document.getElementById("showQuery");
+      const showHeaders = document.getElementById("showHeaders");
+      const showBody = document.getElementById("showBody");
+      const showFiles = document.getElementById("showFiles");
+      const overrides = new Map();
+      let items = [];
+
+      function isMultipartBody(body) {
+        return body && typeof body === "object" && Array.isArray(body.files) && "fields" in body;
+      }
+
+      function bodyForDisplay(body) {
+        return isMultipartBody(body) ? body.fields : body;
+      }
+
+      function filesForDisplay(body) {
+        return isMultipartBody(body) ? body.files : [];
+      }
+
+      function pretty(value) {
+        if (value == null || value === "") return "(empty)";
+        if (typeof value === "string") return value;
+        if (typeof value === "object" && !Array.isArray(value) && !Object.keys(value).length) {
+          return "(empty)";
+        }
+        try {
+          return JSON.stringify(value, null, 2);
+        } catch {
+          return String(value);
+        }
+      }
+
+      function wants(id, kind) {
+        const chosen = overrides.get(id);
+        if (chosen && typeof chosen[kind] === "boolean") return chosen[kind];
+        if (kind === "query") return showQuery.checked;
+        if (kind === "headers") return showHeaders.checked;
+        if (kind === "files") return showFiles.checked;
+        return showBody.checked;
+      }
+
+      function setWant(id, kind, value) {
+        const chosen = overrides.get(id) || {};
+        chosen[kind] = value;
+        overrides.set(id, chosen);
+      }
+
+      function section(title, value) {
+        const heading = document.createElement("h3");
+        heading.textContent = title;
+        const pre = document.createElement("pre");
+        pre.textContent = pretty(value);
+        return [heading, pre];
+      }
+
+      function render() {
+        if (!items.length) {
+          listEl.innerHTML =
+            '<p class="empty">No requests yet. Send any HTTP call to your endpoint.</p>';
+          return;
+        }
+
+        listEl.replaceChildren(
+          ...items.map((item) => {
+            const article = document.createElement("article");
+            const files = filesForDisplay(item.body);
+            const parts = {
+              query: wants(item.id, "query"),
+              headers: wants(item.id, "headers"),
+              body: wants(item.id, "body"),
+              files: wants(item.id, "files"),
+            };
+
+            article.innerHTML = `
+              <div class="row">
+                <span class="method"></span>
+                <span class="path"></span>
+                <time></time>
+              </div>
+              <div class="parts">
+                <label><input type="checkbox" data-kind="query" ${parts.query ? "checked" : ""} /> Query</label>
+                <label><input type="checkbox" data-kind="headers" ${parts.headers ? "checked" : ""} /> Headers</label>
+                <label><input type="checkbox" data-kind="body" ${parts.body ? "checked" : ""} /> Body</label>
+                ${files.length ? `<label><input type="checkbox" data-kind="files" ${parts.files ? "checked" : ""} /> Files</label>` : ""}
+              </div>
+            `;
+
+            const method = article.querySelector(".method");
+            method.textContent = item.method;
+            method.classList.add(item.method);
+            article.querySelector(".path").textContent = item.path;
+            article.querySelector("time").textContent = new Date(item.at).toLocaleTimeString();
+
+            article.querySelectorAll("input").forEach((input) => {
+              input.addEventListener("change", () => {
+                setWant(item.id, input.dataset.kind, input.checked);
+                render();
+              });
+            });
+
+            if (parts.query) article.append(...section("Query", item.query));
+            if (parts.headers) article.append(...section("Headers", item.headers));
+            if (parts.body) article.append(...section("Body", bodyForDisplay(item.body)));
+            if (parts.files && files.length) article.append(...section("Files", files));
+
+            return article;
+          })
+        );
+      }
+
+      function resetView() {
+        overrides.clear();
+        render();
+      }
+
+      showQuery.addEventListener("change", resetView);
+      showHeaders.addEventListener("change", resetView);
+      showBody.addEventListener("change", resetView);
+      showFiles.addEventListener("change", resetView);
+
+      document.getElementById("clearBtn").addEventListener("click", async () => {
+        await fetch("/api/requests", { method: "DELETE", credentials: "include" });
+        items = [];
+        resetView();
+      });
+
+      document.getElementById("logoutBtn").addEventListener("click", async () => {
+        await fetch("/api/logout", { method: "POST", credentials: "include" });
+        window.location.href = "/";
+      });
+
+      function endpointUrl(username, mockToken) {
+        return `${window.location.origin}/${username}/${mockToken}`;
+      }
+
+      function setEndpoint(username, mockToken) {
+        document.getElementById("baseUrl").textContent = endpointUrl(username, mockToken);
+      }
+
+      document.getElementById("copyBtn").addEventListener("click", async () => {
+        const btn = document.getElementById("copyBtn");
+        const url = document.getElementById("baseUrl").textContent;
+        if (!url || url === "loading...") return;
+
+        try {
+          await navigator.clipboard.writeText(url);
+          const label = btn.textContent;
+          btn.textContent = "Copied!";
+          btn.disabled = true;
+          setTimeout(() => {
+            btn.textContent = label;
+            btn.disabled = false;
+          }, 1500);
+        } catch {
+          btn.textContent = "Failed";
+          setTimeout(() => {
+            btn.textContent = "Copy";
+          }, 1500);
+        }
+      });
+
+      document.getElementById("rotateBtn").addEventListener("click", async () => {
+        if (!confirm("Generate a new secret? Old webhook URLs will stop working.")) return;
+        const res = await fetch("/api/token/rotate", { method: "POST", credentials: "include" });
+        if (!res.ok) return;
+        const { mockToken } = await res.json();
+        setEndpoint(document.getElementById("who").textContent, mockToken);
+      });
+
+      async function start() {
+        const me = await fetch("/api/me", { credentials: "include" });
+        if (!me.ok) {
+          window.location.href = "/";
+          return;
+        }
+        const { username, mockToken } = await me.json();
+        document.getElementById("who").textContent = username;
+        setEndpoint(username, mockToken);
+
+        const res = await fetch("/api/requests", { credentials: "include" });
+        items = await res.json();
+        render();
+
+        const stream = new EventSource("/events", { withCredentials: true });
+        stream.addEventListener("request", (e) => {
+          items.unshift(JSON.parse(e.data));
+          items = items.slice(0, 200);
+          render();
+        });
+        stream.addEventListener("cleared", () => {
+          items = [];
+          resetView();
+        });
+      }
+
+      start();
+    </script>
+  </body>
+</html>

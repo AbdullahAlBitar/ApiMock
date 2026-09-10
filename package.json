@@ -1,0 +1,26 @@
+{
+  "name": "apimock",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Mock API with per-user endpoints and a request inspector",
+  "scripts": {
+    "db:up": "docker compose up -d",
+    "db:down": "docker compose down",
+    "db:migrate": "prisma migrate dev",
+    "db:studio": "prisma studio",
+    "postinstall": "prisma generate",
+    "start": "node server.js",
+    "start:ngrok": "concurrently --kill-others-on-fail -n mock,ngrok -c cyan,magenta \"node server.js\" \"ngrok http 3000\""
+  },
+  "dependencies": {
+    "@prisma/client": "^6.3.1",
+    "cookie-parser": "^1.4.7",
+    "dotenv": "^16.4.7",
+    "express": "^5.1.0",
+    "multer": "^2.3.0"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "prisma": "^6.3.1"
+  }
+}
