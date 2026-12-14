@@ -74,7 +74,7 @@ Open [http://localhost:3000](http://localhost:3000), register, and copy your end
 Create a `.env` file (or use the defaults):
 
 ```
-DATABASE_URL="postgresql://apimock:apimock@localhost:5432/apimock?schema=public"
+DATABASE_URL="postgresql://apimock:apimock@localhost:5433/apimock?schema=public"
 PORT=3000
 ```
 

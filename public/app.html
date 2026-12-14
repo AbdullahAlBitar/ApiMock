@@ -81,6 +81,120 @@
         }
       }
 
+      function isPlainObject(value) {
+        return value != null && typeof value === "object" && !Array.isArray(value);
+      }
+
+      function coerceJsonValue(value) {
+        if (typeof value !== "string") return value;
+        const trimmed = value.trim();
+        if (
+          (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
+          (trimmed.startsWith("[") && trimmed.endsWith("]"))
+        ) {
+          try {
+            return JSON.parse(trimmed);
+          } catch {
+            return value;
+          }
+        }
+        return value;
+      }
+
+      function mergedObjectKeys(left, right) {
+        const keys = [...Object.keys(left)];
+        for (const key of Object.keys(right)) {
+          if (!keys.includes(key)) keys.push(key);
+        }
+        return keys;
+      }
+
+      function normalizePairForCompare(left, right) {
+        left = coerceJsonValue(left);
+        right = coerceJsonValue(right);
+
+        if (left == null && right == null) return [null, null];
+        if (left == null && isPlainObject(right)) return normalizePairForCompare({}, right);
+        if (right == null && isPlainObject(left)) return normalizePairForCompare(left, {});
+        if (left == null && Array.isArray(right)) return normalizePairForCompare([], right);
+        if (right == null && Array.isArray(left)) return normalizePairForCompare(left, []);
+
+        if (Array.isArray(left) && Array.isArray(right)) {
+          const leftKeyed = left.length && left.every(isPlainObject) && left.some((x) => "field" in x);
+          const rightKeyed = right.length && right.every(isPlainObject) && right.some((x) => "field" in x);
+          if (leftKeyed || rightKeyed) {
+            return alignObjectArraysByField(left, right);
+          }
+          const max = Math.max(left.length, right.length);
+          const outL = [];
+          const outR = [];
+          for (let i = 0; i < max; i++) {
+            const [lv, rv] = normalizePairForCompare(
+              i < left.length ? left[i] : null,
+              i < right.length ? right[i] : null
+            );
+            outL.push(lv);
+            outR.push(rv);
+          }
+          return [outL, outR];
+        }
+
+        if (Array.isArray(left) !== Array.isArray(right)) return [left, right];
+
+        if (isPlainObject(left) && isPlainObject(right)) {
+          const keys = mergedObjectKeys(left, right);
+          const outL = {};
+          const outR = {};
+          for (const key of keys) {
+            const hasL = Object.prototype.hasOwnProperty.call(left, key);
+            const hasR = Object.prototype.hasOwnProperty.call(right, key);
+            if (hasL && hasR) {
+              const [lv, rv] = normalizePairForCompare(left[key], right[key]);
+              outL[key] = lv;
+              outR[key] = rv;
+            } else if (hasL) {
+              const [lv, rv] = normalizePairForCompare(left[key], null);
+              outL[key] = lv;
+              outR[key] = rv;
+            } else {
+              const [lv, rv] = normalizePairForCompare(null, right[key]);
+              outL[key] = lv;
+              outR[key] = rv;
+            }
+          }
+          return [outL, outR];
+        }
+
+        return [left, right];
+      }
+
+      function fileEntryKey(entry) {
+        if (entry && typeof entry === "object" && entry.field != null) return String(entry.field);
+        return JSON.stringify(entry);
+      }
+
+      function alignObjectArraysByField(left, right) {
+        const keys = left.map(fileEntryKey);
+        for (const item of right) {
+          const key = fileEntryKey(item);
+          if (!keys.includes(key)) keys.push(key);
+        }
+        const pick = (arr, key) => arr.find((item) => fileEntryKey(item) === key) ?? null;
+        const outL = [];
+        const outR = [];
+        for (const key of keys) {
+          const [lv, rv] = normalizePairForCompare(pick(left, key), pick(right, key));
+          outL.push(lv);
+          outR.push(rv);
+        }
+        return [outL, outR];
+      }
+
+      function prettyComparePair(left, right) {
+        const [alignedLeft, alignedRight] = normalizePairForCompare(left, right);
+        return [pretty(alignedLeft), pretty(alignedRight)];
+      }
+
       function wants(id, kind) {
         const chosen = overrides.get(id);
         if (chosen && typeof chosen[kind] === "boolean") return chosen[kind];
@@ -201,11 +315,25 @@
         return blocks.find((b) => b.key === key) || null;
       }
 
-      function compareCell(block, key) {
-        const cell = document.createElement("div");
-        cell.className = "compare-cell";
-        cell.append(...section(block?.label || BLOCK_LABELS[key], block?.value ?? null));
-        return cell;
+      function compareSectionCells(leftBlock, rightBlock, key) {
+        const label = leftBlock?.label || rightBlock?.label || BLOCK_LABELS[key];
+        const [leftText, rightText] = prettyComparePair(
+          leftBlock?.value ?? null,
+          rightBlock?.value ?? null
+        );
+
+        function cell(text) {
+          const el = document.createElement("div");
+          el.className = "compare-cell";
+          const heading = document.createElement("h3");
+          heading.textContent = label;
+          const pre = document.createElement("pre");
+          pre.textContent = text;
+          el.append(heading, pre);
+          return el;
+        }
+
+        return [cell(leftText), cell(rightText)];
       }
 
       function renderComparePanel() {
@@ -300,8 +428,7 @@
           row.className = "compare-row compare-section";
           if (diff) row.classList.add("compare-section-diff");
 
-          row.appendChild(compareCell(leftBlock, key));
-          row.appendChild(compareCell(rightBlock, key));
+          row.append(...compareSectionCells(leftBlock, rightBlock, key));
           grid.appendChild(row);
         });
 
