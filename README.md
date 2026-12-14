@@ -69,6 +69,33 @@ npm start
 
 Open [http://localhost:3000](http://localhost:3000), register, and copy your endpoint from the dashboard.
 
+### Run with Docker Compose
+
+Build and start the app and PostgreSQL together:
+
+```bash
+docker compose up --build -d
+```
+
+Open [http://localhost:3000](http://localhost:3000). The app applies database migrations when it starts. To use a non-default database password, set `POSTGRES_PASSWORD` in your environment before starting Compose.
+
+### Publish the image to Docker Hub
+
+Replace `<dockerhub-username>` with your Docker Hub username:
+
+```bash
+docker login -u <dockerhub-username>
+docker build -t <dockerhub-username>/apimock:latest .
+docker push <dockerhub-username>/apimock:latest
+```
+
+The published image expects a PostgreSQL database and these environment variables:
+
+```text
+DATABASE_URL=postgresql://<user>:<password>@<database-host>:5432/<database-name>?schema=public
+PORT=3000
+```
+
 ### Environment
 
 Create a `.env` file (or use the defaults):

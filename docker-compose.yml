@@ -5,7 +5,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: apimock
-      POSTGRES_PASSWORD: apimock
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-apimock}
       POSTGRES_DB: apimock
     ports:
       - "5433:5432"
@@ -16,6 +16,19 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+
+  app:
+    image: apimock:latest
+    build: .
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://apimock:${POSTGRES_PASSWORD:-apimock}@db:5432/apimock?schema=public
+      PORT: 3000
+    ports:
+      - "3000:3000"
+    depends_on:
+      db:
+        condition: service_healthy
 
 volumes:
   apimock-pgdata:
